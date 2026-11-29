@@ -1,5 +1,7 @@
 # Smart Hive
 
+[![CI](https://github.com/Polluxgnr/smart-hive/actions/workflows/ci.yml/badge.svg)](https://github.com/Polluxgnr/smart-hive/actions/workflows/ci.yml) [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE) ![Python 3.10-3.12](https://img.shields.io/badge/python-3.10--3.12-blue.svg)
+
 **A €150 camera at the hive entrance that tells a beekeeper when to open the hive, and spots
 hornets hunting in front of it.**
 
@@ -20,18 +22,132 @@ major cause of colony losses.
 
 ## Quick start (no hardware needed)
 
+Python 3.10-3.12, about 1.5 GB of disk for PyTorch (CPU build), no GPU.
+
 ```bash
-git clone https://github.com/Polluxgnr/smart-hive.git && cd smart-hive
-pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -e ".[video]"
-python tools/fetch_weights.py && smart-hive demo
+git clone https://github.com/Polluxgnr/smart-hive.git
+cd smart-hive
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install -e ".[video]"
+python tools/fetch_weights.py      # trained models from the v0.1.0 release, SHA-256 checked
+smart-hive demo
 ```
 
-`smart-hive demo` runs the full pipeline on the bundled [sample clips](samples/SOURCES.md)
-(real entrances, night, rain, an empty board, and hornet composites), writes annotated videos,
-simulates a month of history for a hive under hornet pressure, and opens the dashboard.
+On Windows, `powershell -ExecutionPolicy Bypass -File install\install_windows.ps1` does all of
+this. On a Raspberry Pi, follow the [installation guide](docs/install_en.md)
+([version française](docs/install_fr.md)).
 
-On a Raspberry Pi: [installation guide (English)](docs/install_en.md) ·
-[guide d'installation (français)](docs/install_fr.md).
+## How to use it
+
+### 1. See it work on the bundled samples
+
+```bash
+smart-hive demo                 # French interface; add --lang en for English
+```
+
+It runs the whole pipeline on the 11 [sample clips](samples/SOURCES.md) (real entrances, dusk,
+rain, an empty board, hornet and wasp composites), prints what it found for each clip, and
+opens the dashboard in your browser:
+
+```text
+[1/11] videos/entrance_guards.mp4 ...
+    in=3 out=1 pollen=0 hornet_events=0 (4.3 fps analysed)
+...
+[10/11] videos/hornet_crabro_hawking.mp4 ...
+    in=2 out=2 pollen=0 hornet_events=1 (5.5 fps analysed)
+...
+Dashboard: .../out/demo/index.html
+```
+
+Everything lands in `out/demo/`: `index.html` (the dashboard, with a month of simulated
+history for a demo hive and the analysed clips), `videos/*_annotated_web.mp4` (boxes, counts,
+hornet banner) and `hive_data/snapshots/` (one photo per hornet event). A run takes 5-10
+minutes on a laptop CPU; `--only hornet_crabro entrance_busy` analyses just some clips.
+
+### 2. Analyse your own video
+
+Film the landing board from above (15-25 cm, entrance slot near the top of the image), then:
+
+```bash
+cp config.example.yaml config.yaml
+smart-hive calibrate --source my_hive.mp4 --out calibration.jpg
+```
+
+`calibration.jpg` shows a frame of your video with a 10 % grid and the current zones: green
+for the **entrance zone** (a thin band over the slot, where bees vanish in or appear from)
+and red for the **hawking zone** (the space in front of the entrance). Edit the coordinates in
+`config.yaml` (fractions of the image, `[0, 0]` = top left) until they fit, then:
+
+```bash
+smart-hive run --source my_hive.mp4 --annotate
+```
+
+It prints the counts and any hornet event, and writes `hive_data/dashboard/index.html`,
+`hive_data/videos/` (annotated copy) and `hive_data/snapshots/`. Hourly results accumulate in
+`hive_data/smarthive.db`, so several videos of the same hive build up its history.
+
+### 3. Try the daily status and the alerts without a camera
+
+The status logic needs days of history. `simulate` writes realistic hourly data for a hive with
+a chosen problem, so you can see what the beekeeper would see:
+
+```bash
+smart-hive simulate --scenario queen_loss --days 40
+# Simulated 40 days of 'queen_loss' for hive1. Last day: check
+#  - open_hive
+#  - pollen_share_check
+```
+
+Scenarios: `healthy`, `forager_loss`, `queen_loss`, `robbing`, `swarming`, `hornet`. Then
+`smart-hive status` prints today's verdict in plain words and `smart-hive dashboard` rebuilds
+the page.
+
+### 4. Watch a hive for real
+
+```bash
+smart-hive run                  # camera from config.yaml: 0 = USB webcam, picamera = Pi camera
+smart-hive serve                # dashboard on http://<this machine>:8080 for phones on the Wi-Fi
+```
+
+`run` analyses frames as fast as the CPU allows (set `camera.process_fps`), writes hourly rows,
+refreshes the dashboard every few minutes and computes the daily status. On a Raspberry Pi the
+installer turns both commands into services that restart after a power cut.
+
+### 5. Get notified on your phone (optional, free)
+
+Install the [ntfy](https://ntfy.sh) app, subscribe to a long, hard-to-guess topic name, and set
+it in `config.yaml`:
+
+```yaml
+alerts:
+  ntfy:
+    enabled: true
+    topic: "my-hives-7f3k9q2"
+```
+
+`smart-hive test-alert` sends a test message (`--dry-run` only prints it). You then get an
+Asian-hornet alert with its photo (at most one every 15 minutes per hive) and, in the evening,
+the daily status when a hive needs checking. E-mail through your own SMTP server works too;
+the password is read from the `SMART_HIVE_SMTP_PASSWORD` environment variable, never from the
+file. Nothing is sent anywhere unless you enable a channel.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `smart-hive demo` | analyse the bundled samples and open the dashboard |
+| `smart-hive run [--source FILE] [--annotate]` | watch the camera, or analyse a video file |
+| `smart-hive calibrate [--source FILE]` | draw the configured zones on a frame |
+| `smart-hive simulate --scenario NAME` | write synthetic history to try the status and alerts |
+| `smart-hive status [--notify]` | today's verdict in plain words |
+| `smart-hive dashboard` / `smart-hive serve` | rebuild / serve the dashboard |
+| `smart-hive test-alert [--dry-run]` | check the notification channels |
+| `smart-hive export --format openvino` | experimental: export the models for faster CPU inference |
+
+All commands read `config.yaml` from the current folder, or `--config PATH`.
+[config.example.yaml](config.example.yaml) documents every setting.
 
 ## What it tells the beekeeper
 
@@ -76,9 +192,10 @@ flowchart LR
   blurry frame cannot raise an alert.
 * **Counting**: bees vanish into the entrance slot (IN) or appear from it (OUT); a line rule
   with hysteresis is also available.
-* **Hornet behaviour, not presence**: an event needs a vespid track that hovers in a small
-  area for 3 s or more. A hornet flying past is ignored. European hornets (native) and wasps
-  are logged but do not trigger alerts.
+* **Hornet behaviour, not presence**: an event needs hornet or wasp sightings (classifier
+  and detector agreeing) over at least 3 s, in front of the entrance, within a small area and
+  moving. A hornet flying past, or bees clustered at the slot, are ignored. European hornets
+  (native) and wasps are logged but do not trigger alerts.
 
 Design rationale and trade-offs: [docs/design.md](docs/design.md).
 
@@ -129,6 +246,8 @@ install/         Raspberry Pi and Windows installers, systemd units
 ```bash
 pip install -e ".[dev]" && pytest && ruff check .
 ```
+
+To retrain the models from the public datasets, see [Reproduce](docs/report.md#7-reproduce).
 
 ## Privacy and safety
 
