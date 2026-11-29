@@ -49,7 +49,14 @@ def to_h264(src: str | Path, dst: str | Path | None = None, crf: int = 28) -> Pa
         "-an",
         str(dst),
     ]
-    subprocess.run(cmd, check=True)
+    try:
+        subprocess.run(cmd, check=True)
+    except (subprocess.CalledProcessError, OSError) as exc:
+        # A truncated source (e.g. the machine ran out of memory while writing) must not stop
+        # the run: keep the original file and say so.
+        log.warning("could not re-encode %s (%s): keeping the mp4v file", src.name, exc)
+        dst.unlink(missing_ok=True)
+        return src
     return dst
 
 

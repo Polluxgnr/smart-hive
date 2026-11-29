@@ -181,7 +181,11 @@ class HivePipeline:
                         Path(annotated_path).parent.mkdir(parents=True, exist_ok=True)
                         fourcc = cv2.VideoWriter.fourcc(*"mp4v")
                         writer = cv2.VideoWriter(str(annotated_path), fourcc, 1 / dt, vis.shape[1::-1])
-                    writer.write(vis)
+                        if not writer.isOpened():
+                            log.warning("cannot write %s: annotated video disabled", annotated_path)
+                            annotated_path = None
+                    if writer is not None and annotated_path is not None:
+                        writer.write(vis)
 
                 if live and on_refresh and time.monotonic() - last_refresh > 60 * self.cfg.dashboard.refresh_minutes:
                     self._flush(bucket, summary)

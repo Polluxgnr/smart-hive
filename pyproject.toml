@@ -16,7 +16,7 @@ dependencies = [
     "ultralytics>=8.3",
     "lap>=0.5",
     "numpy>=1.24",
-    "opencv-python-headless>=4.8",
+    "opencv-python>=4.8",  # same package as Ultralytics: two OpenCV wheels in one env conflict
     "pyyaml>=6.0",
 ]
 
